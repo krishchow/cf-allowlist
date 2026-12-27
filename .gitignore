@@ -1,0 +1,6 @@
+token*
+config.json
+*.log
+*.tmp
+*.lock
+__pycache__/

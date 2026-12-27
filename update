@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+import getpass
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+
+os.umask(0o077)
+root = pathlib.Path(__file__).resolve().parent
+token_file = root / "token"
+
+
+def endpoint():
+    config = json.loads((root / "config.json").read_text())
+    account, target = config["account_id"], config["list_id"]
+    if not all(re.fullmatch("[0-9a-f]{32}", value) for value in (account, target)):
+        raise ValueError("Expected two 32-character hex IDs")
+    return f"https://api.cloudflare.com/client/v4/accounts/{account}/rules/lists/{target}/items"
+
+
+def public(family):
+    trace = subprocess.check_output(
+        [
+            "curl",
+            "-q",
+            "--noproxy",
+            "*",
+            "-" + str(family),
+            "-fsS",
+            "--max-time",
+            "10",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+        ],
+        text=True,
+    )
+    addr = ipaddress.ip_address(
+        dict(s.split("=", 1) for s in trace.splitlines() if "=" in s)["ip"]
+    )
+    if addr.version != family or not addr.is_global or addr.is_multicast:
+        raise ValueError("Unexpected address")
+    return str(addr if family == 4 else ipaddress.ip_network((addr, 64), strict=False))
+
+
+def api(token, body=None):
+    req = urllib.request.Request(
+        endpoint(),
+        method="GET" if body is None else "PUT",
+        data=None if body is None else json.dumps(body).encode(),
+        headers={
+            "Authorization": "Bearer " + token,
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=12) as f:
+        data = json.load(f)
+    if not data["success"] or data.get("result_info", {}).get("cursors", {}).get(
+        "after"
+    ):
+        raise RuntimeError("Cloudflare rejected request or list too large")
+    return data["result"]
+
+
+def sync(token, desired, verify_write=False):
+    old = api(token)
+    if any(x.get("comment") != "debian-home" for x in old):
+        raise RuntimeError("Unexpected manual entries, refusing to overwrite")
+    if not verify_write and {x["ip"] for x in old} == desired:
+        return "unchanged"
+    api(token, [dict(ip=ip, comment="debian-home") for ip in sorted(desired)])
+    for delay in (1, 2, 4, 8):
+        time.sleep(delay)
+        if {x["ip"] for x in api(token)} == desired:
+            return "updated"
+    raise RuntimeError("Update not confirmed")
+
+
+def main():
+    if sys.argv[1:] not in ([], ["check"], ["setup"]):
+        sys.exit("Usage: update [check or setup]")
+    setup = sys.argv[1:] == ["setup"]
+    if setup:
+        token = getpass.getpass("Cloudflare Account Filter Lists Edit token: ").strip()
+    elif token_file.exists():
+        token = token_file.read_text().strip()
+    else:
+        token = None
+    desired = {public(4), public(6)}
+    print(datetime.now(timezone.utc).isoformat(), sorted(desired), flush=True)
+    if sys.argv[1:] == ["check"]:
+        return
+    if not token:
+        sys.exit("Missing token. Run ./update setup")
+    result = sync(token, desired, setup)
+    if setup:
+        tmp = root / "token.new"
+        tmp.write_text(token)
+        tmp.replace(token_file)
+    print(result)
+
+
+if __name__ == "__main__":
+    main()
