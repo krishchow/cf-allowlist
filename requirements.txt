@@ -1,1 +1,2 @@
+--find-links https://github.com/krishchow/demurely/releases/expanded_assets/v0.1.0
 demurely==0.1.0 --hash=sha256:5e2d2fb2096afa05f9a42f08cf60c2f9c5a2e44a48513a585fbfb330931212db
