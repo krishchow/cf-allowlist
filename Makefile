@@ -1,18 +1,18 @@
 .DEFAULT_GOAL := help
-.PHONY: help check install status uninstall test
-
+.PHONY: help install check sync status logs rotate uninstall test
 help:
-	@echo 'make check      Preview public IPv4 and IPv6 /64'
-	@echo 'make install    Configure this checkout, sync and schedule every five minutes'
-	@echo 'make status     Show scheduled job and last run'
-	@echo 'make uninstall  Remove this checkout’s schedule only'
-	@echo 'make test       Run offline tests'
-
-check:
-	@./update check
-
-install status uninstall:
+	@echo "make install | check | sync | status | logs | rotate | uninstall | test"
+install rotate uninstall:
 	@python3 manage.py $@
-
+check:
+	@python3 update check
+	@if systemctl is-enabled --quiet cf-allowlist.timer 2>/dev/null; then systemctl show cf-allowlist.service -p Result; fi
+sync:
+	sudo systemctl start cf-allowlist.service
+status:
+	systemctl list-timers --all cf-allowlist.timer
+	systemctl show cf-allowlist.service -p Result -p ExecMainStatus -p ExecMainExitTimestamp
+logs:
+	sudo journalctl -u cf-allowlist.service -n 30 --no-pager
 test:
-	@python3 -m unittest -v
+	python3 -m unittest -v

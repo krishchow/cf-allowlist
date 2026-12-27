@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the home IP list current
+
+[Timer]
+OnBootSec=60s
+OnUnitActiveSec=5min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

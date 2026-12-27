@@ -4,3 +4,6 @@ config.json
 *.tmp
 *.lock
 __pycache__/
+.env
+.venv/
+*.whl

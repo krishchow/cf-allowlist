@@ -18,33 +18,31 @@ class Tests(unittest.TestCase):
                 self.rows = body
             return self.rows
 
-        mock = patch.dict(sync.__globals__, api=request)
-        mock.start()
-        self.addCleanup(mock.stop)
+        self.api = request
 
     def test_unchanged(self):
-        self.assertEqual(sync("test", desired), "unchanged")
+        self.assertEqual(sync(self.api, "test", desired), "unchanged")
         self.assertFalse(self.writes)
 
     @patch("time.sleep")
     def test_replace(self, sleep):
         self.rows[0]["ip"] = "8.8.8.8"
-        self.assertEqual(sync("test", desired), "updated")
+        self.assertEqual(sync(self.api, "test", desired), "updated")
         self.assertEqual(len(self.writes), 1)
         self.assertEqual({row["ip"] for row in self.rows}, desired)
 
     @patch("time.sleep")
     def test_remove_stale_address_even_when_current_addresses_present(self, sleep):
         self.rows.append(dict(ip="8.8.8.8", comment="debian-home"))
-        self.assertEqual(sync("test", desired), "updated")
+        self.assertEqual(sync(self.api, "test", desired), "updated")
         self.assertEqual({row["ip"] for row in self.rows}, desired)
-        self.assertEqual(sync("test", desired), "unchanged")
+        self.assertEqual(sync(self.api, "test", desired), "unchanged")
         self.assertEqual(len(self.writes), 1)
 
     def test_manual(self):
         self.rows.append(dict(ip="8.8.8.8"))
         with self.assertRaises(RuntimeError):
-            sync("test", desired)
+            sync(self.api, "test", desired)
         self.assertFalse(self.writes)
 
     @patch("subprocess.check_output", return_value="ip=2606:4700:4700::1111\n")
@@ -57,32 +55,37 @@ class Tests(unittest.TestCase):
             app["public"](4)
 
 
-class CredentialTests(unittest.TestCase):
-    def test_round_trip_before_replacing(self):
-        import tempfile
-        from pathlib import Path
+class Integration(unittest.TestCase):
+    def test_resolution(self):
+        import os, tempfile, pathlib
+        from unittest.mock import Mock
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            path = root / "token.cred"
-            path.write_bytes(b"previous")
-            with patch.dict(app["store_token"].__globals__, root=root, token_file=path):
-                with patch("subprocess.run") as run:
-                    run.return_value.stdout = b"invalid"
-                    with self.assertRaises(SystemExit):
-                        app["store_token"]("example")
-                    self.assertEqual(path.read_bytes(), b"previous")
-                    run.reset_mock()
-                    from subprocess import CompletedProcess
-
-                    run.side_effect = [
-                        CompletedProcess([], 0, b"ciphertext"),
-                        CompletedProcess([], 0, b"example"),
-                    ]
-                    app["store_token"]("example")
-                    self.assertEqual(path.read_bytes(), b"ciphertext")
-                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-                    args = run.call_args_list[0].args[0]
-                    self.assertIn("--user", args)
-                    self.assertIn("--with-key=host", args)
-                    self.assertNotIn("example", args)
+            root = pathlib.Path(tmp)
+            (root / ".env").write_text(
+                "CF_ACCOUNT_ID="
+                + "0" * 32
+                + "\nCF_LIST_ID="
+                + "1" * 32
+                + "\nCF_API_TOKEN=systemd://cloudflare"
+            )
+            api = Mock(
+                return_value=[dict(ip=ip, comment="debian-home") for ip in desired]
+            )
+            with (
+                patch.dict(
+                    app["main"].__globals__,
+                    root=root,
+                    public=Mock(side_effect=sorted(desired) * 2),
+                    request=api,
+                ),
+                patch.dict(os.environ, CREDENTIALS_DIRECTORY=tmp),
+                patch("sys.argv", ["update"]),
+            ):
+                with self.assertRaisesRegex(SystemExit, "SecretNotFound"):
+                    app["main"]()
+                api.assert_not_called()
+                (root / "cloudflare").write_text("fake")
+                app["main"]()
+                api.assert_called_once()
+                self.assertEqual(api.call_args.args[1], "fake")

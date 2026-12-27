@@ -1,61 +1,61 @@
 # cf-allowlist
 
-Give your home network a name that stays current when your ISP changes your IP.
-Every five minutes, cron compares your public IPv4 and IPv6 /64 with a shared
-Cloudflare IP list. **If they match, it makes no writes.** When they change,
-it replaces stale addresses for every app using that list.
+Give your home network one name you can reuse across apps. Every five minutes
+the updater checks your public IPv4 and IPv6 /64. When they match your Cloudflare
+IP list it makes **no writes**. When they change, one update removes stale
+addresses for every app using that list.
 
-## Use it with your apps
+## Install on Debian 13
 
-Say your list is named `debian_home`. In Cloudflare, create a **WAF custom
-rule** with action **Block** on the zone containing your proxied hostnames.
+1. Create a dedicated empty Cloudflare IP list such as `debian_home`. Copy
+   the account ID and list ID. [Create a token](https://dash.cloudflare.com/profile/api-tokens)
+   with **Account → Account Filter Lists → Edit** for that account. This
+   permission covers every list in the account.
+2. On an always-on host with both IPv4 and IPv6, run as your normal sudo user
+   with Git, Make, Python 3 and systemd available.
+
+```sh
+git clone https://github.com/krishchow/cf-allowlist.git
+cd cf-allowlist
+make install
+make status
+```
+
+The installer asks for sudo, installs dependencies, and checks the list
+before enabling a timer. It migrates an existing `token.cred` and
+`config.json` from this checkout or `~/debian-home`. Otherwise it prompts for
+IDs and a token. Keep one writer per list.
+
+## Protect your apps
+
+Create a **Block** WAF rule on the zone for these proxied hostnames.
 
 ```text
 (http.host in {"media.example.com" "photos.example.com"} and not ip.src in $debian_home)
 ```
 
-Home devices reach the normal app login. Other networks get a 403. Add another
-hostname to the rule to protect another app. Keep app authentication enabled
-because the whole network shares access.
+A Cloudflare Tunnel can route each hostname to a different service. The rule
+decides who reaches the login. Keep origins private and app authentication on.
+Test from home and mobile data. Devices sharing your IPv4 or IPv6 /64 also
+get access, and a VPN may change the network you allow.
 
-**Using a Tunnel?** Route each hostname to its own service, for example
-`media.example.com` → `http://localhost:8096`. The tunnel chooses the destination.
-The rule decides who can reach it. Keep the origin private to prevent direct access.
+## Operations
 
-## Install on Debian 13 (systemd 257 or newer)
+The system timer starts 60 seconds after boot and repeats every five minutes.
+Use `make check`, `make sync`, `make status`, `make logs` or `make rotate`.
+If discovery or authentication fails, the old addresses stay allowed. Check
+failures promptly. Manual list entries without the exact `debian-home` comment
+prevent replacement.
 
-1. Create a dedicated empty **IP list** in Cloudflare. Have its list ID and
-   your account ID ready. [Create a token](https://dash.cloudflare.com/profile/api-tokens)
-   with **Account → Account Filter Lists → Edit** for that account. It can edit all its lists.
-2. Run these commands on an always-on machine on the network you want to allow.
+[Demurely](https://github.com/krishchow/demurely) resolves
+`CF_API_TOKEN=systemd://cloudflare` at each activation. The installer copies
+`/etc/cf-allowlist.env` into the service directory. Rerun install after edits.
+The encrypted token is host-bound in `/etc/credstore.encrypted/cf-allowlist`.
+Root can recover it. After verifying migration, retire old token copies.
 
-```sh
-sudo apt install git make python3 curl cron util-linux coreutils
-git clone https://github.com/krishchow/cf-allowlist.git
-cd cf-allowlist
-make check
-make install
-```
+`make uninstall` removes the app and units. It retains IDs, the service user,
+encrypted credentials and the Cloudflare list. Revoke the token and review
+dependent firewall rules when retiring the list.
 
-Confirm the preview shows your home IPv4 and IPv6 /64. Both must work.
-Enter the IDs and token at the prompts. The installer syncs the list and
-schedules this checkout, so leave it in place. Use only one updater per list.
-
-Run `make status` after five minutes. If discovery fails, the previous addresses
-stay allowed. Test from home and mobile data. `make uninstall` removes only the
-cron entry. For agent-assisted setup, see [PROMPT.md](PROMPT.md).
-
-## Token storage
-
-Setup saves `token.cred` using `systemd-creds --user --with-key=host`.
-Cron decrypts it in memory as the installing user. That user and root can
-recover it. Keep a separate recovery copy in a password manager if needed.
-Run `./update setup` to rotate it or provision a replacement host.
-
-**Upgrading an older checkout?** From the checkout, run these commands as the
-cron user. After a successful sync, remove the old plaintext file.
-
-```sh
-systemd-creds encrypt --user --with-key=host --name=cf-allowlist token token.cred &&
-  ./update && rm -- token
-```
+For development, install `requirements.txt` in a venv and run `make test`.
+[Agent setup](PROMPT.md)

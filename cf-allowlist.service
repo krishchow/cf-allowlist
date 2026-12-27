@@ -1,0 +1,23 @@
+[Unit]
+Description=Synchronize the shared Cloudflare IP list
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cf-allowlist
+Group=cf-allowlist
+WorkingDirectory=/opt/cf-allowlist
+LoadCredentialEncrypted=cloudflare:/etc/credstore.encrypted/cf-allowlist
+ExecStart=/opt/cf-allowlist/venv/bin/python -I /opt/cf-allowlist/update
+TimeoutStartSec=150
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+UMask=0077

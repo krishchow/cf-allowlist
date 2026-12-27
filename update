@@ -1,5 +1,4 @@
 #!/usr/bin/python3
-import getpass
 import ipaddress
 import json
 import os
@@ -7,37 +6,16 @@ import pathlib
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.request
 from datetime import datetime, timezone
 
 os.umask(0o077)
 root = pathlib.Path(__file__).resolve().parent
-token_file = root / "token.cred"
 
 
-def credential(action, data):
-    args = ["systemd-creds", action, "--user", "--name=cf-allowlist"]
-    if action == "encrypt":
-        args.append("--with-key=host")
-    return subprocess.run(
-        args + ["-", "-"], input=data, stdout=subprocess.PIPE, check=True, timeout=20
-    ).stdout
-
-
-def store_token(token):
-    encrypted = credential("encrypt", token.encode())
-    if credential("decrypt", encrypted) != token.encode():
-        sys.exit("Credential verification failed")
-    with tempfile.NamedTemporaryFile(dir=root, prefix="token.", delete=False) as tmp:
-        tmp.write(encrypted)
-    pathlib.Path(tmp.name).replace(token_file)
-
-
-def endpoint():
-    config = json.loads((root / "config.json").read_text())
-    account, target = config["account_id"], config["list_id"]
+def endpoint(config):
+    account, target = config["CF_ACCOUNT_ID"], config["CF_LIST_ID"]
     if not all(re.fullmatch("[0-9a-f]{32}", value) for value in (account, target)):
         raise ValueError("Expected two 32-character hex IDs")
     return f"https://api.cloudflare.com/client/v4/accounts/{account}/rules/lists/{target}/items"
@@ -66,9 +44,9 @@ def public(family):
     return str(addr if family == 4 else ipaddress.ip_network((addr, 64), strict=False))
 
 
-def api(token, body=None):
+def request(url, token, body=None):
     req = urllib.request.Request(
-        endpoint(),
+        url,
         method="GET" if body is None else "PUT",
         data=None if body is None else json.dumps(body).encode(),
         headers={
@@ -85,11 +63,11 @@ def api(token, body=None):
     return data["result"]
 
 
-def sync(token, desired, verify_write=False):
+def sync(api, token, desired):
     old = api(token)
     if any(x.get("comment") != "debian-home" for x in old):
         raise RuntimeError("Unexpected manual entries, refusing to overwrite")
-    if not verify_write and {x["ip"] for x in old} == desired:
+    if {x["ip"] for x in old} == desired:
         return "unchanged"
     api(token, [dict(ip=ip, comment="debian-home") for ip in sorted(desired)])
     for delay in (1, 2, 4, 8):
@@ -100,29 +78,30 @@ def sync(token, desired, verify_write=False):
 
 
 def main():
-    if sys.argv[1:] not in ([], ["check"], ["setup"]):
-        sys.exit("Usage: update [check or setup]")
+    if sys.argv[1:] not in ([], ["check"]):
+        sys.exit("Usage: update [check]")
     desired = {public(4), public(6)}
     print(datetime.now(timezone.utc).isoformat(), sorted(desired), flush=True)
-    if sys.argv[1:] == ["check"]:
+    if sys.argv[1:]:
         return
-    setup = sys.argv[1:] == ["setup"]
-    if setup:
-        if not sys.stdin.isatty():
-            sys.exit("Run setup in an interactive terminal")
-        token = getpass.getpass("Cloudflare Account Filter Lists Edit token: ").strip()
-    elif token_file.exists():
-        token = credential("decrypt", token_file.read_bytes()).decode().strip()
-    else:
-        sys.exit("Missing encrypted token. Run ./update setup")
-    if not token:
-        sys.exit("Empty token")
-    if setup:
-        credential("encrypt", b"preflight")
-    result = sync(token, desired, setup)
-    if setup:
-        store_token(token)
-    print(result)
+    import demurely
+    from functools import partial
+
+    try:
+        config = demurely.dotenv_values(
+            root / ".env",
+            override=True,
+            allowed_schemes={"systemd", "env", "file"},
+            file_roots=["/run/secrets"],
+        )
+        token = config["CF_API_TOKEN"].strip()
+        if not token or any(c.isspace() for c in token):
+            sys.exit("Invalid API token")
+        print(sync(partial(request, endpoint(config)), token, desired))
+    except demurely.ResolutionError as err:
+        sys.exit(err.code)
+    except Exception as err:
+        sys.exit("Sync failed (" + type(err).__name__ + ")")
 
 
 if __name__ == "__main__":
