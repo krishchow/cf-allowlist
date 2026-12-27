@@ -22,7 +22,7 @@ because the whole network shares access.
 `media.example.com` → `http://localhost:8096`. The tunnel chooses the destination.
 The rule decides who can reach it. Keep the origin private to prevent direct access.
 
-## Install on Debian
+## Install on Debian 13 (systemd 257 or newer)
 
 1. Create a dedicated empty **IP list** in Cloudflare. Have its list ID and
    your account ID ready. [Create a token](https://dash.cloudflare.com/profile/api-tokens)
@@ -44,3 +44,18 @@ schedules this checkout, so leave it in place. Use only one updater per list.
 Run `make status` after five minutes. If discovery fails, the previous addresses
 stay allowed. Test from home and mobile data. `make uninstall` removes only the
 cron entry. For agent-assisted setup, see [PROMPT.md](PROMPT.md).
+
+## Token storage
+
+Setup saves `token.cred` using `systemd-creds --user --with-key=host`.
+Cron decrypts it in memory as the installing user. That user and root can
+recover it. Keep a separate recovery copy in a password manager if needed.
+Run `./update setup` to rotate it or provision a replacement host.
+
+**Upgrading an older checkout?** From the checkout, run these commands as the
+cron user. After a successful sync, remove the old plaintext file.
+
+```sh
+systemd-creds encrypt --user --with-key=host --name=cf-allowlist token token.cred &&
+  ./update && rm -- token
+```

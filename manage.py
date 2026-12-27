@@ -46,7 +46,7 @@ def schedule(enable):
 def install():
     if not re.fullmatch(r"[/A-Za-z0-9_.-]+", str(ROOT)):
         sys.exit("Use a checkout path with letters, digits, /, _, - and . only.")
-    for tool in ("curl", "flock", "timeout", "logger", "crontab"):
+    for tool in ("curl", "flock", "timeout", "logger", "crontab", "systemd-creds"):
         if not shutil.which(tool):
             sys.exit(f"Missing {tool}. See README for Debian packages.")
     crontab()
@@ -65,7 +65,7 @@ def install():
             json.dump(values, f, indent=2)
     else:
         print("Using existing config.json")
-    command = ["./update"] if Path("token").exists() else ["./update", "setup"]
+    command = ["./update"] if Path("token.cred").exists() else ["./update", "setup"]
     subprocess.run(["flock", "-n", "run.lock", *command], check=True)
     schedule(True)
 

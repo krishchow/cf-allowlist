@@ -7,13 +7,32 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from datetime import datetime, timezone
 
 os.umask(0o077)
 root = pathlib.Path(__file__).resolve().parent
-token_file = root / "token"
+token_file = root / "token.cred"
+
+
+def credential(action, data):
+    args = ["systemd-creds", action, "--user", "--name=cf-allowlist"]
+    if action == "encrypt":
+        args.append("--with-key=host")
+    return subprocess.run(
+        args + ["-", "-"], input=data, stdout=subprocess.PIPE, check=True, timeout=20
+    ).stdout
+
+
+def store_token(token):
+    encrypted = credential("encrypt", token.encode())
+    if credential("decrypt", encrypted) != token.encode():
+        sys.exit("Credential verification failed")
+    with tempfile.NamedTemporaryFile(dir=root, prefix="token.", delete=False) as tmp:
+        tmp.write(encrypted)
+    pathlib.Path(tmp.name).replace(token_file)
 
 
 def endpoint():
@@ -83,24 +102,26 @@ def sync(token, desired, verify_write=False):
 def main():
     if sys.argv[1:] not in ([], ["check"], ["setup"]):
         sys.exit("Usage: update [check or setup]")
-    setup = sys.argv[1:] == ["setup"]
-    if setup:
-        token = getpass.getpass("Cloudflare Account Filter Lists Edit token: ").strip()
-    elif token_file.exists():
-        token = token_file.read_text().strip()
-    else:
-        token = None
     desired = {public(4), public(6)}
     print(datetime.now(timezone.utc).isoformat(), sorted(desired), flush=True)
     if sys.argv[1:] == ["check"]:
         return
+    setup = sys.argv[1:] == ["setup"]
+    if setup:
+        if not sys.stdin.isatty():
+            sys.exit("Run setup in an interactive terminal")
+        token = getpass.getpass("Cloudflare Account Filter Lists Edit token: ").strip()
+    elif token_file.exists():
+        token = credential("decrypt", token_file.read_bytes()).decode().strip()
+    else:
+        sys.exit("Missing encrypted token. Run ./update setup")
     if not token:
-        sys.exit("Missing token. Run ./update setup")
+        sys.exit("Empty token")
+    if setup:
+        credential("encrypt", b"preflight")
     result = sync(token, desired, setup)
     if setup:
-        tmp = root / "token.new"
-        tmp.write_text(token)
-        tmp.replace(token_file)
+        store_token(token)
     print(result)
 
 

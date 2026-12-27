@@ -55,3 +55,34 @@ class Tests(unittest.TestCase):
     def test_private(self, curl):
         with self.assertRaises(ValueError):
             app["public"](4)
+
+
+class CredentialTests(unittest.TestCase):
+    def test_round_trip_before_replacing(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "token.cred"
+            path.write_bytes(b"previous")
+            with patch.dict(app["store_token"].__globals__, root=root, token_file=path):
+                with patch("subprocess.run") as run:
+                    run.return_value.stdout = b"invalid"
+                    with self.assertRaises(SystemExit):
+                        app["store_token"]("example")
+                    self.assertEqual(path.read_bytes(), b"previous")
+                    run.reset_mock()
+                    from subprocess import CompletedProcess
+
+                    run.side_effect = [
+                        CompletedProcess([], 0, b"ciphertext"),
+                        CompletedProcess([], 0, b"example"),
+                    ]
+                    app["store_token"]("example")
+                    self.assertEqual(path.read_bytes(), b"ciphertext")
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    args = run.call_args_list[0].args[0]
+                    self.assertIn("--user", args)
+                    self.assertIn("--with-key=host", args)
+                    self.assertNotIn("example", args)
