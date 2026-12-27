@@ -1,8 +1,9 @@
 # cf-allowlist
 
 Give your home network a name that stays current when your ISP changes your IP.
-One Debian machine updates a Cloudflare IP list every five minutes. Reuse that
-list across apps so you only have to set up the network once.
+Every five minutes, cron compares your public IPv4 and IPv6 /64 with a shared
+Cloudflare IP list. **If they match, it makes no writes.** When they change,
+it replaces stale addresses for every app using that list.
 
 ## Use it with your apps
 

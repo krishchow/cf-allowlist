@@ -33,6 +33,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(self.writes), 1)
         self.assertEqual({row["ip"] for row in self.rows}, desired)
 
+    @patch("time.sleep")
+    def test_remove_stale_address_even_when_current_addresses_present(self, sleep):
+        self.rows.append(dict(ip="8.8.8.8", comment="debian-home"))
+        self.assertEqual(sync("test", desired), "updated")
+        self.assertEqual({row["ip"] for row in self.rows}, desired)
+        self.assertEqual(sync("test", desired), "unchanged")
+        self.assertEqual(len(self.writes), 1)
+
     def test_manual(self):
         self.rows.append(dict(ip="8.8.8.8"))
         with self.assertRaises(RuntimeError):
