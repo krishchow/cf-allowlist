@@ -6,11 +6,12 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parent
 APP = Path("/opt/cf-allowlist")
 CONFIG = Path("/etc/cf-allowlist.env")
-CRED = Path("/etc/credstore.encrypted/cf-allowlist")
+VAULT = Path("/etc/vault.env")
 UNITS = Path("/etc/systemd/system")
 NAME = "cf-allowlist"
 SERVICE = NAME + ".service"
 TIMER = NAME + ".timer"
+HOST = os.uname().nodename.split(".")[0]
 
 
 def run(*args, **kw):
@@ -63,7 +64,7 @@ def uninstall():
     ctl("daemon-reload")
     if APP.exists():
         shutil.rmtree(APP)
-    print("Removed service. Configuration and encrypted credential retained.")
+    print("Removed service. Configuration and vault key retained.")
 
 
 def provision():
@@ -123,40 +124,28 @@ def main(action):
     os.umask(0o022)
     if action == "uninstall":
         return uninstall()
-    token = sys.stdin.buffer.read().strip()
+    if not VAULT.exists():
+        sys.exit("This machine cannot read the vault yet, see the README")
     user = os.environ["SUDO_USER"]
-    source = Path(sys.argv[2]) if action == "install" else SRC
-    old, new = cron(user, source) if action == "install" else ("", "")
+    source = Path(sys.argv[2])
+    old, new = cron(user, source)
     enabled = quiet("is-enabled", TIMER)
-    paths = [CRED, CONFIG, APP / "update", APP / ".env", UNITS / SERVICE, UNITS / TIMER]
+    paths = [CONFIG, APP / "update", APP / ".env", UNITS / SERVICE, UNITS / TIMER]
     backup = {p: (p.read_bytes(), p.stat()) if p.exists() else None for p in paths}
     changed = False
     if enabled:
         ctl("stop", TIMER)
     try:
-        if action == "install":
-            provision()
+        provision()
         if not CONFIG.exists():
             account, target = sys.argv[3:5]
             if not all(re.fullmatch("[a-f0-9]{32}", v) for v in (account, target)):
                 raise ValueError("Invalid IDs")
             atomic(
                 CONFIG,
-                f"CF_ACCOUNT_ID={account}\nCF_LIST_ID={target}\nCF_API_TOKEN=systemd://cloudflare\n".encode(),
+                f"CF_ACCOUNT_ID={account}\nCF_LIST_ID={target}\n"
+                f"CF_API_TOKEN=vault://secret/{HOST}/{NAME}#token\n".encode(),
             )
-        if token:
-            CRED.parent.mkdir(exist_ok=True, mode=0o700)
-            encrypted = run(
-                "systemd-creds",
-                "encrypt",
-                "--name=cloudflare",
-                "--with-key=host",
-                "-",
-                "-",
-                input=token,
-                stdout=subprocess.PIPE,
-            )
-            atomic(CRED, encrypted.stdout)
         atomic(APP / ".env", CONFIG.read_bytes(), 0o640)
         os.chown(APP / ".env", 0, pwd.getpwnam(NAME).pw_gid)
         ctl("daemon-reload")

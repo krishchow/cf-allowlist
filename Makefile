@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help install check sync status logs rotate uninstall test
+.PHONY: help install check sync status logs uninstall test
 help:
-	@echo "make install | check | sync | status | logs | rotate | uninstall | test"
-install rotate uninstall:
+	@echo "make install | check | sync | status | logs | uninstall | test"
+install uninstall:
 	@python3 manage.py $@
 check:
 	@python3 update check

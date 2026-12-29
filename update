@@ -91,7 +91,7 @@ def main():
         config = demurely.dotenv_values(
             root / ".env",
             override=True,
-            allowed_schemes={"systemd", "env", "file"},
+            allowed_schemes={"vault", "systemd", "env", "file"},
             file_roots=["/run/secrets"],
         )
         token = config["CF_API_TOKEN"].strip()

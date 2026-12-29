@@ -1,6 +1,5 @@
-"""User-side installer. Keep the existing user's decryption context."""
+"""User-side installer. Finds the IDs and any cron job from an older version."""
 
-import getpass
 import json
 import os
 from pathlib import Path
@@ -25,19 +24,6 @@ def ids(directory):
     return result
 
 
-def legacy_token(directory):
-    return subprocess.check_output(
-        [
-            "systemd-creds",
-            "decrypt",
-            "--user",
-            "--name=cf-allowlist",
-            str(directory / "token.cred"),
-            "-",
-        ]
-    )
-
-
 def main(action):
     if os.geteuid() == 0:
         sys.exit("Run make as your normal user. It invokes sudo internally.")
@@ -45,13 +31,7 @@ def main(action):
     if action == "install" and shutil.which("curl"):
         subprocess.run([sys.executable, "update", "check"], check=True)
     subprocess.run(["sudo", "-v"], check=True)
-    existing = (
-        subprocess.run(
-            ["sudo", "-n", "test", "-s", "/etc/credstore.encrypted/cf-allowlist"]
-        ).returncode
-        == 0
-    )
-    source = next((d for d in (ROOT, LEGACY) if (d / "token.cred").exists()), ROOT)
+    source = next((d for d in (ROOT, LEGACY) if (d / "config.json").exists()), ROOT)
     args = [
         "sudo",
         "-n",
@@ -60,26 +40,12 @@ def main(action):
         str(ROOT / "install_system.py"),
         action,
     ]
-    secret = b""
     if action == "install":
         args.append(str(source))
-        if not existing:
+        configured = ["sudo", "-n", "test", "-s", "/etc/cf-allowlist.env"]
+        if subprocess.run(configured).returncode:
             args.extend(ids(source))
-    if action == "rotate" or (action == "install" and not existing):
-        if action == "install" and (source / "token.cred").exists():
-            print("Migrating existing user credential")
-            secret = legacy_token(source)
-        else:
-            if not sys.stdin.isatty():
-                sys.exit("Interactive terminal required")
-            secret = (
-                getpass.getpass("Cloudflare Account Filter Lists Edit token: ")
-                .strip()
-                .encode()
-            )
-        if not secret.strip():
-            sys.exit("Empty token")
-    subprocess.run(args, input=secret, check=True)
+    subprocess.run(args, check=True)
 
 
 if __name__ == "__main__":
