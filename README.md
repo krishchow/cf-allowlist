@@ -12,7 +12,7 @@ addresses for every app using that list.
    with **Account → Account Filter Lists → Edit** for that account. This
    permission covers every list in the account.
 2. Save the token in OpenBao or Vault, in the KV v2 engine at `secret`, at
-   `<hostname>/cf-allowlist` as `token`. Give the host an AppRole key that can
+   `<hostname>/cloudflare` as `token`. Other jobs on the host can share it. Give the host an AppRole key that can
    read it, in two root-owned files:
 
 ```sh
@@ -64,7 +64,7 @@ failures promptly. Manual list entries without the exact `debian-home` comment
 prevent replacement.
 
 [Demurely](https://github.com/krishchow/demurely) resolves
-`CF_API_TOKEN=vault://secret/<hostname>/cf-allowlist#token` at each activation,
+`CF_API_TOKEN=vault://secret/<hostname>/cloudflare#token` at each activation,
 so a new token saved in the vault is picked up by itself. The installer copies
 `/etc/cf-allowlist.env` into the service directory. Rerun install after edits.
 Root on this host can read the token. After verifying migration, retire old

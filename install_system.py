@@ -144,7 +144,7 @@ def main(action):
             atomic(
                 CONFIG,
                 f"CF_ACCOUNT_ID={account}\nCF_LIST_ID={target}\n"
-                f"CF_API_TOKEN=vault://secret/{HOST}/{NAME}#token\n".encode(),
+                f"CF_API_TOKEN=vault://secret/{HOST}/cloudflare#token\n".encode(),
             )
         atomic(APP / ".env", CONFIG.read_bytes(), 0o640)
         os.chown(APP / ".env", 0, pwd.getpwnam(NAME).pw_gid)
